@@ -793,10 +793,13 @@ async function queueVoiceCall(id) {
     database.prepare("UPDATE voice_jobs SET call_sid = COALESCE(call_sid, ?), status = CASE WHEN status = 'reserved' THEN 'queued' ELSE status END WHERE conversation_id = ?").run(sid, id);
     addEvent(id, 'voice', 'Provider accepted outbound call');
     return { started: true };
-  } catch {
-    database.prepare("UPDATE voice_jobs SET status = 'uncertain' WHERE conversation_id = ? AND call_sid IS NULL").run(id);
-    addEvent(id, 'voice', 'Call request uncertain; no automatic retry to avoid duplicate calls');
-    return { started: false, reason: 'Provider request uncertain; check voice provider console' };
+  } catch (error) {
+    const rejected = Number.isInteger(error.httpStatus) && error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 408;
+    const details = Number.isInteger(error.httpStatus) ? ' (HTTP ' + error.httpStatus +
+      (Number.isInteger(error.providerCode) ? ', provider code ' + error.providerCode : '') + ')' : '';
+    database.prepare("UPDATE voice_jobs SET status = ? WHERE conversation_id = ? AND call_sid IS NULL").run(rejected ? 'rejected' : 'uncertain', id);
+    addEvent(id, 'voice', (rejected ? 'Provider rejected call' : 'Call request uncertain') + details + '; no automatic retry to avoid duplicate calls');
+    return { started: false, reason: (rejected ? 'Provider rejected call' : 'Provider request uncertain') + details + '; check voice provider console' };
   }
 }
 

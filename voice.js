@@ -49,16 +49,23 @@ export function voiceResponse(language, kind, action, details = '') {
 // No automatic POST retry: the provider might have accepted a call despite a lost response.
 export async function placeVoiceCall(config, id, fetchFn = fetch) {
   const fields = new URLSearchParams({
-    To: config.to, From: config.from, Url: voiceUrl(config, id, 'menu'), Method: 'POST',
-    StatusCallback: voiceUrl(config, id, 'status'), StatusCallbackMethod: 'POST',
-    Timeout: '20',
+    To: config.to, From: config.from, Url: voiceUrl(config, id, 'menu'),
+    StatusCallback: voiceUrl(config, id, 'status'),
   });
-  for (const event of ['initiated', 'ringing', 'answered', 'completed']) fields.append('StatusCallbackEvent', event);
+  // Use the trial-compatible subset. Provider defaults are POST and completed callback.
   const result = await fetchFn(`https://api.twilio.com/2010-04-01/Accounts/${config.sid}/Calls.json`, {
     method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(config.sid + ':' + config.token).toString('base64'),
       'Content-Type': 'application/x-www-form-urlencoded' }, body: fields, signal: AbortSignal.timeout(12000),
   });
-  if (!result.ok) throw new Error('Voice provider rejected the call: HTTP ' + result.status);
+  if (!result.ok) {
+    const error = new Error('Voice provider returned HTTP ' + result.status);
+    error.httpStatus = result.status;
+    try {
+      const data = await result.json();
+      if (Number.isInteger(data.code)) error.providerCode = data.code;
+    } catch { /* No response body is needed for safe diagnostics. */ }
+    throw error;
+  }
   const data = await result.json();
   if (!/^CA[a-f0-9]{32}$/i.test(data.sid || '')) throw new Error('Call identifier unavailable');
   return data.sid;
