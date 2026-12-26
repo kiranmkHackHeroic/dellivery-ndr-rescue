@@ -537,9 +537,10 @@
             body: { tms_api_key: element('key').value },
           });
           const message = result.awbs.length
-            ? `Open AWBs: ${result.awbs.slice(0, 30).join(', ')}`
+            ? `Open AWB preview: ${result.awbs.slice(0, 30).join(', ')}`
             : 'No new open NDRs found.';
 
+          if (result.awbs.length) element('awb').value = result.awbs[0];
           showError(new Error(message));
         } catch (error) {
           showError(error);
