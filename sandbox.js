@@ -30,11 +30,15 @@ export async function createSandboxTenant({
       if(typeof apiKey!=='string'||!apiKey) throw Error('Sandbox tenant response missing API key');
       return apiKey;
     }
+    let responseText='';
+    try { responseText=await response.text(); } catch {}
     let message='';
     try {
-      const data=await response.json();
+      const data=JSON.parse(responseText);
       message=typeof data.error==='string'?data.error:(typeof data.message==='string'?data.message:'');
-    } catch {}
+    } catch {
+      message=responseText.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+    }
     lastError=Error(`Sandbox tenant creation failed: HTTP ${response.status}${message?' — '+message.slice(0,160):''}`);
     if(response.status!==429&&response.status<500) throw lastError;
     if(attempt===4) break;
