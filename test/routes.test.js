@@ -253,3 +253,18 @@ test('unknown pincode response never authorizes an address write', async () => {
   assert.match(response.body.messages[0].text, /pending|operations/i);
   assert.equal(tmsWrites.length, previousWriteCount);
 });
+
+test('human takeover persists, accepts an operator reply, and resumes the agent', async () => {
+  const start = await request('POST', '/api/demo/start', { awb: 'DEMO-TA-003' }, true);
+  const path = `/api/conversations/${start.body.conversation_id}`;
+  const takeover = await request('POST', `${path}/takeover`, { enabled: true }, true);
+  assert.equal(takeover.status, 200);
+  const during = await request('GET', path, {}, true);
+  assert.equal(during.body.conversation.human, 1);
+  assert.equal((await request('POST', `${path}/reply`, { text: 'We can help.' }, true)).status, 200);
+  const resume = await request('POST', `${path}/takeover`, { enabled: false }, true);
+  assert.equal(resume.status, 200);
+  const after = await request('GET', path, {}, true);
+  assert.equal(after.body.conversation.human, 0);
+  assert.ok(after.body.events.some(event => event.kind === 'human' && event.text === 'We can help.'));
+});
