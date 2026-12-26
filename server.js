@@ -1,12 +1,16 @@
 import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync, backup } from 'node:sqlite';
+import { encryptBackup } from './backup.js';
 
-import { classify, lang, phrase, reasonWelcome } from './agent.js';
+import { classify, lang, phrase, reasonWelcome, parseSlot } from './agent.js';
 import { createSandboxTenant } from './sandbox.js';
 import { makeTmsClient } from './tms.js';
 import { brandName, brandPolicy, policyLanguage } from './brands.js';
+import { voiceConfig, voiceUrl, validVoiceSignature, voiceResponse, placeVoiceCall } from './voice.js';
 
 const databasePath = process.env.DB_PATH || 'rescue.db';
 const database = new DatabaseSync(databasePath);
@@ -32,6 +36,15 @@ database.exec(`
     conversation_id TEXT NOT NULL,
     kind TEXT NOT NULL,
     text TEXT NOT NULL,
+    created TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS voice_jobs (
+    conversation_id TEXT PRIMARY KEY,
+    call_sid TEXT,
+    stage TEXT NOT NULL,
+    pending_idem TEXT,
+    status TEXT NOT NULL,
     created TEXT NOT NULL
   );
 
@@ -573,7 +586,7 @@ function sendJson(response, statusCode, value) {
   response.end(JSON.stringify(value));
 }
 
-async function readRequestBody(request) {
+async function readRawBody(request) {
   const chunks = [];
   let size = 0;
 
@@ -587,7 +600,11 @@ async function readRequestBody(request) {
     chunks.push(chunk);
   }
 
-  return JSON.parse(Buffer.concat(chunks).toString() || '{}');
+  return Buffer.concat(chunks).toString();
+}
+
+async function readRequestBody(request) {
+  return JSON.parse(await readRawBody(request) || '{}');
 }
 
 function isOperatorAuthorized(request) {
@@ -724,11 +741,161 @@ async function retryPendingWrite(conversationId, apiKey) {
   return { ok: true };
 }
 
+// A separate GET checks the external shipment, without exposing customer details.
+async function readBackShipment(id) {
+  const conversation = readConversation(id);
+  if (!conversation || conversation.simulated) throw new Error('Select a real sandbox shipment');
+  const key = keyForConversation(conversation);
+  if (!key) throw new Error('TMS key unavailable for this tenant');
+  const response = await tms(key, `/v1/shipments/${encodeURIComponent(conversation.awb)}`);
+  const shipment = response.shipment || response;
+  const timeline = response.timeline || shipment.timeline || response.events || [];
+  const safeToken = value => typeof value === 'string' && /^[a-z0-9_.: -]{1,70}$/i.test(value) ? value : null;
+  const result = {
+    awb: conversation.awb,
+    status: safeToken(shipment.status),
+    payment_mode: safeToken(shipment.payment_mode || shipment.paymentMode),
+    timeline: Array.isArray(timeline) ? timeline.slice(-20).map(event => ({
+      type: safeToken(event.type || event.event || event.action || event.event_type || event.kind || event.status),
+      created: safeToken(event.created_at || event.created || event.timestamp || event.at),
+    })).filter(event => event.type) : [],
+    read_at: now(),
+  };
+  addEvent(id, 'system', 'Independent TMS GET succeeded; status: ' + (result.status || 'not supplied') +
+    '; event types: ' + (result.timeline.map(event => event.type).join(', ') || 'not supplied'));
+  return result;
+}
+
+function voiceJob(id) {
+  return database.prepare('SELECT * FROM voice_jobs WHERE conversation_id = ?').get(id);
+}
+
+function customerHasReplied(id) {
+  return Boolean(database.prepare("SELECT 1 FROM events WHERE conversation_id = ? AND kind = 'customer' LIMIT 1").get(id));
+}
+
+function canVoiceCall(conversation, config) {
+  return config && conversation && !conversation.simulated && conversation.awb === config.awb &&
+    conversation.status === 'active' && !conversation.human && !customerHasReplied(conversation.id);
+}
+
+async function queueVoiceCall(id) {
+  const config = voiceConfig();
+  const conversation = readConversation(id);
+  if (!canVoiceCall(conversation, config)) return { started: false, reason: 'Voice unavailable or not an authorized test shipment without replies' };
+  const inserted = database.prepare("INSERT OR IGNORE INTO voice_jobs (conversation_id, stage, status, created) VALUES (?, 'menu', 'reserved', ?)").run(id, now());
+  if (inserted.changes !== 1) return { started: false, reason: 'A call has already been reserved for this shipment' };
+  addEvent(id, 'voice', 'Authorized outbound test call reserved');
+  try {
+    const sid = await placeVoiceCall(config, id);
+    const job = voiceJob(id);
+    if (job.call_sid && job.call_sid !== sid) throw new Error('Call identifier mismatch');
+    database.prepare("UPDATE voice_jobs SET call_sid = COALESCE(call_sid, ?), status = CASE WHEN status = 'reserved' THEN 'queued' ELSE status END WHERE conversation_id = ?").run(sid, id);
+    addEvent(id, 'voice', 'Provider accepted outbound call');
+    return { started: true };
+  } catch {
+    database.prepare("UPDATE voice_jobs SET status = 'uncertain' WHERE conversation_id = ? AND call_sid IS NULL").run(id);
+    addEvent(id, 'voice', 'Call request uncertain; no automatic retry to avoid duplicate calls');
+    return { started: false, reason: 'Provider request uncertain; check voice provider console' };
+  }
+}
+
+function sendXml(response, body) {
+  response.writeHead(200, { 'Content-Type': 'text/xml; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(body);
+}
+
+async function processVoiceCallback(id, step, params, config) {
+  const job = voiceJob(id);
+  const conversation = readConversation(id);
+  const sid = params.get('CallSid');
+  if (!job || !conversation || !/^CA[a-f0-9]{32}$/i.test(sid || '') ||
+      (job.call_sid && job.call_sid !== sid) || conversation.awb !== config.awb) return null;
+  database.prepare('UPDATE voice_jobs SET call_sid = COALESCE(call_sid, ?) WHERE conversation_id = ?').run(sid, id);
+  const finish = (kind = 'done') => voiceResponse(conversation.language, kind);
+  if (step === 'status') {
+    const stage = params.get('CallStatus');
+    if (['queued','initiated','ringing','in-progress','completed','busy','failed','no-answer','canceled'].includes(stage) && job.status !== stage) {
+      const terminal = ['completed','busy','failed','no-answer','canceled'];
+      if (!terminal.includes(job.status)) {
+        database.prepare('UPDATE voice_jobs SET status = ? WHERE conversation_id = ?').run(stage, id);
+        addEvent(id, 'voice', 'Call status: ' + stage);
+        if (terminal.includes(stage)) {
+          database.prepare("UPDATE voice_jobs SET stage = 'finished' WHERE conversation_id = ?").run(id);
+          const current = readConversation(id);
+          if (current.status === 'active' && !current.human) {
+            database.prepare('UPDATE conversations SET human = 1 WHERE id = ?').run(id);
+            addEvent(id, 'system', 'Unresolved voice contact assigned to operations');
+          }
+        }
+      }
+    }
+    return '';
+  }
+  // A reply on web chat or a human takeover must stop an outstanding voice menu.
+  if (conversation.status !== 'active' || conversation.human || job.stage === 'finished') return finish();
+  if (step === 'menu' && job.stage === 'menu' && !customerHasReplied(id)) {
+    database.prepare("UPDATE voice_jobs SET stage = 'choice' WHERE conversation_id = ?").run(id);
+    return voiceResponse(conversation.language, 'menu', voiceUrl(config, id, 'choice'));
+  }
+  const digit = params.get('Digits');
+  if (digit === '9' && ['choice','confirm'].includes(step) && job.stage === step) {
+    await handleCustomerMessage(id, 'STOP');
+    database.prepare("UPDATE voice_jobs SET stage = 'finished' WHERE conversation_id = ?").run(id);
+    return finish();
+  }
+  if (step === 'choice' && job.stage === 'choice' && !customerHasReplied(id)) {
+    const requested = digit === '1' ? nextVoiceSlot() : digit === '2' ? 'return to origin' : null;
+    if (!requested) {
+      database.prepare("UPDATE voice_jobs SET stage = 'finished' WHERE conversation_id = ?").run(id);
+      return finish('review');
+    }
+    const reply = await handleCustomerMessage(id, requested);
+    const updated = readConversation(id);
+    if (!updated.state.pending || updated.human) return finish('review');
+    database.prepare("UPDATE voice_jobs SET stage = 'confirm', pending_idem = ? WHERE conversation_id = ?").run(updated.state.pending.idem, id);
+    return voiceResponse(conversation.language, 'confirm', voiceUrl(config, id, 'confirm'), reply.messages[0]?.text);
+  }
+  if (step === 'confirm' && job.stage === 'confirm' && conversation.state.pending?.idem === job.pending_idem) {
+    database.prepare("UPDATE voice_jobs SET stage = 'finished' WHERE conversation_id = ?").run(id);
+    if (digit === '1') {
+      await handleCustomerMessage(id, 'YES');
+      return finish(readConversation(id).status === 'resolved' ? 'done' : 'review');
+    }
+    if (digit === '2') await handleCustomerMessage(id, 'NO');
+    return finish();
+  }
+  return finish('review');
+}
+
+function nextVoiceSlot() {
+  const ist = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  for (let offset = 1; offset <= 3; offset++) {
+    const date = new Date(ist);
+    date.setDate(date.getDate() + offset);
+    const value = `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')} morning`;
+    if (parseSlot(value)) return value;
+  }
+  return null;
+}
+
 export const server = http.createServer(async (request, response) => {
   try {
     const requestUrl = new URL(request.url, 'http://localhost');
     const route = requestUrl.pathname;
 
+    const voiceMatch = route.match(/^\/api\/voice\/([a-f0-9-]{36})\/(menu|choice|confirm|status)$/);
+    if (voiceMatch && request.method === 'POST') {
+      const config = voiceConfig();
+      if (!config) return sendJson(response, 404, { error: 'Voice disabled' });
+      const params = new URLSearchParams(await readRawBody(request));
+      if (!validVoiceSignature(config, config.base + request.url, params, request.headers['x-twilio-signature'])) {
+        return sendJson(response, 403, { error: 'Invalid voice signature' });
+      }
+      const result = await serializeConversation(voiceMatch[1], () => processVoiceCallback(voiceMatch[1], voiceMatch[2], params, config));
+      if (result === null) return sendJson(response, 404, { error: 'Unknown call' });
+      return sendXml(response, result || '<Response/>');
+    }
     if (request.method === 'GET' && route === '/') {
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -825,6 +992,22 @@ export const server = http.createServer(async (request, response) => {
     if (!isOperatorAuthorized(request)) {
       sendJson(response, 401, { error: 'Operations token required' });
       return;
+    }
+
+    if (request.method === 'POST' && route === '/api/backup') {
+      const body = await readRequestBody(request);
+      if (typeof body.passphrase !== 'string' || body.passphrase.length < 16 || body.passphrase.length > 256) {
+        return sendJson(response, 400, {error: 'Backup passphrase must be 16–256 characters'});
+      }
+      const directory = mkdtempSync(join(tmpdir(), 'ndr-backup-'));
+      try {
+        const path = join(directory, 'snapshot.db');
+        await backup(database, path);
+        const encrypted = encryptBackup(readFileSync(path), body.passphrase);
+        response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store',
+          'Content-Disposition': 'attachment; filename="dellivery-rescue.ndrbak"' });
+        return response.end(encrypted);
+      } finally { rmSync(directory, {recursive:true, force:true}); }
     }
 
     if (
@@ -951,7 +1134,7 @@ export const server = http.createServer(async (request, response) => {
     }
 
     const conversationMatch = route.match(
-      /^\/api\/conversations\/([^/]+)(?:\/(takeover|reply|customer|retry))?$/,
+      /^\/api\/conversations\/([^/]+)(?:\/(takeover|reply|customer|retry|readback|voice-test))?$/,
     );
 
     if (!conversationMatch) {
@@ -962,6 +1145,13 @@ export const server = http.createServer(async (request, response) => {
     const conversationId = conversationMatch[1];
     const action = conversationMatch[2];
 
+    if (request.method === 'GET' && action === 'readback') {
+      return sendJson(response, 200, await readBackShipment(conversationId));
+    }
+    if (request.method === 'POST' && action === 'voice-test') {
+      const result = await serializeConversation(conversationId, () => queueVoiceCall(conversationId));
+      return sendJson(response, result.started ? 200 : 409, result.started ? result : { error: result.reason });
+    }
     if (request.method === 'GET' && !action) {
       const detail = getConversationDetail(conversationId);
 
@@ -1096,6 +1286,11 @@ export function sendNoReplyReminder(clock = Date.now()) {
   const justReminded = new Set(waiting.map(row => row.id));
   for (const row of handoffWaiting) {
     if (justReminded.has(row.id)) continue;
+    const config = voiceConfig();
+    if (canVoiceCall(row, config) && !voiceJob(row.id)) {
+      void serializeConversation(row.id, () => queueVoiceCall(row.id)).catch(() => {});
+      continue;
+    }
     database
       .prepare('UPDATE conversations SET human = 1 WHERE id = ?')
       .run(row.id);

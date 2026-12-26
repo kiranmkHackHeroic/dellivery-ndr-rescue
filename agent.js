@@ -334,7 +334,7 @@ function isPrepaidRequest(text) {
 function extractAddress(text, state) {
   const pincodeMatch = text.match(/\b[1-9][0-9]{5}\b/);
   const draft = state.addressDraft || (state.pending?.type === 'address' ? state.pending.data : null);
-  if (draft && pincodeMatch && /^(?:sorry|it is|माफ़|माफ|மன்னிக்கவும்|\d)/i.test(text.trim())) {
+  if (draft && pincodeMatch && /^(?:(?:sorry|it is|माफ़|माफ|மன்னிக்கவும்)[, ]*)?(?:pincode|pin)?\s*[1-9]\d{5}(?:\s+(?:hai|please))?[.! ]*$/i.test(text.trim())) {
     return { type: 'address', data: { ...draft, pincode: pincodeMatch[0] } };
   }
   const accumulatedAddress = [state.addressText || '', text]
@@ -350,7 +350,7 @@ function extractAddress(text, state) {
 
   let addressLine = accumulatedAddress
     .replace(
-      /^.*?(?:it is|full address:|address galat hai\.|ghar ka number missing tha\.|पता गलत है।|முகவரி தவறு\.)\s*/i,
+      /^.*?(?:it is|full address:|correct address:|address galat hai\.|ghar ka number missing tha\.|पता गलत है।|முகவரி தவறு\.)\s*/i,
       '',
     )
     .replace(/\b(?:pincode|pin code|pin)\s*:?\s*\d+.*$/i, '')
@@ -358,7 +358,10 @@ function extractAddress(text, state) {
     .replace(/[, .]+$/, '')
     .trim();
 
-  let landmark = '';
+  // Preserve a landmark supplied after the pincode, instead of truncating it.
+  const afterPin = accumulatedAddress.slice(accumulatedAddress.lastIndexOf(foundPincode[0]) + foundPincode[0].length);
+  const tailLandmark = afterPin.match(/(?:,\s*|^\s*)(?:near|landmark)\s*[: ]\s*([^,]+)$/i);
+  let landmark = tailLandmark ? tailLandmark[1].trim() : '';
   const landmarkMatch =
     addressLine.match(/(?:,\s*|\b)(?:near|landmark)\s+([^,]+)$/i) ||
     addressLine.match(/,\s*([^,]+?)\s+(?:ke paas|के पास)$/i) ||
@@ -372,6 +375,13 @@ function extractAddress(text, state) {
       .trim();
   }
 
+  if (state.city) {
+    const parts = addressLine.split(',').map(part => part.trim());
+    if (parts.length > 1 && parts.at(-1).toLowerCase() === state.city.toLowerCase()) {
+      parts.pop();
+      addressLine = parts.join(', ');
+    }
+  }
   if (addressLine.replace(/\b(address|pincode|pin code|pin)\b/gi, '').trim().length < 5) return { type: 'ask_address' };
 
   return {

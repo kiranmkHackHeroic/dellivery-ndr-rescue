@@ -85,4 +85,24 @@ The route tests use a fake TMS and cover a lost write response, repeated idempot
 
 Use one app replica and a persistent disk for SQLite. Render's free instance has ephemeral storage, so conversation data can reset on restart. The external sandbox tenant endpoint previously returned HTTP 500; during live verification on 26 Dec 2026 tenant creation, NDR retrieval and a confirmed re-attempt write succeeded. Retry handling cannot fix a sustained upstream outage. The synthetic demo lets a reviewer exercise the conversation flow during that outage, but it is not evidence of real TMS writes.
 
-This is a five-day pilot prototype, not a production customer-contact system. It does not include outbound WhatsApp delivery, a reliable external notification channel, a durable external job queue, a production identity system, encryption-at-rest, retention controls, or outbound voice calls. The one reminder is written to the in-app timeline, not sent to a customer through WhatsApp.
+This is a five-day pilot prototype, not a production customer-contact system. It does not include outbound WhatsApp delivery, a reliable external notification channel, a durable external job queue, a production identity system, encryption-at-rest, retention controls, or a production-scale outbound voice campaign. The optional, allowlisted voice pilot is described below. The one reminder is written to the in-app timeline, not sent to a customer through WhatsApp.
+
+### Independent TMS read-back
+
+Select a real sandbox shipment and click **Verify TMS read-back**. This makes a separate authenticated `GET /v1/shipments/{awb}` request and shows the provider's status, payment mode (if returned), and sanitized timeline event types. It does not infer success from the chat or expose unrelated customer data. The operator timeline records the GET. A successful GET alone does not prove that a particular field was changed; inspect the relevant returned status/event alongside the original confirmation.
+
+### Optional outbound voice pilot
+
+Voice is disabled by default. Only use a consenting, verified test destination; **never dial pilot dataset numbers**. The provider is Twilio Voice, separate from the TMS. Configure these as deployment secrets (no values in Git):
+
+- `VOICE_ENABLED=true`
+- `PUBLIC_BASE_URL=https://your-app.onrender.com` (exact public HTTPS origin, no trailing slash)
+- `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM`
+- `VOICE_TEST_TO`: authorized verified test phone in E.164 format
+- `VOICE_TEST_AWB`: one open test shipment in your own sandbox tenant
+
+The no-reply worker places one call after a reminder for that shipment. To test the provider immediately, select that shipment (no prior customer replies or takeover) and click **Call authorized test number**, then approve the call. The keypad offers next available morning, return, and opt-out. A second keypad confirmation is required before the normal TMS mutation. The provider's signed callback updates the call timeline; duplicate callbacks or uncertain call creation do not create duplicate calls. A terminal unresolved call is assigned to operations. Voice does not collect payment details or record calls. It is a deliberately allowlisted pilot, not a bulk calling service. Keep voice disabled until credentials and consent are in place. Provider voice/language availability and actual telephone delivery require live testing.
+
+### Resilience on free hosting
+
+The app's SQLite path already supports a persistent volume at `/data/rescue.db`; a paid Render service with a disk mounted at `/data` can prevent local data loss on restart/deploy and avoids free-instance sleeping. Free hosting cannot guarantee either behavior. Until switching plans, use **Download encrypted backup** in the connected operator console before deploying or restarting. Choose a private 16+ character passphrase and keep the resulting encrypted file and passphrase separately. The backup uses SQLite's consistent snapshot API and AES-256-GCM. Restore locally to a *new* file with `BACKUP_PASSPHRASE` set and `node scripts/restore-backup.mjs FILE.ndrbak recovered.db`; set `DB_PATH` to that file on startup. The free host still cannot restore files automatically across restarts, and data since the last snapshot may be lost. TMS outcomes remain in the sandbox; never assume local SQLite and external TMS are identical.
