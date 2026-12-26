@@ -37,6 +37,7 @@ test('voice requests are addressed only to the configured consenting destination
     attempts++;
     assert.match(url, /Calls\.json$/);
     assert.equal(options.body.get('To'), env.VOICE_TEST_TO);
+    assert.deepEqual([...options.body.keys()].sort(), ['From','StatusCallback','To','Url']);
     assert.equal(options.body.get('StatusCallback'), 'https://example.test/api/voice/example/status');
     return new Response(JSON.stringify({ sid }));
   });
@@ -46,4 +47,13 @@ test('voice requests are addressed only to the configured consenting destination
   assert.equal(attempts, 2);
   assert.match(voiceResponse('ta', 'menu', 'https://example.test/a'), /language="ta-IN"/);
   assert.match(voiceResponse('en', 'confirm', 'https://example.test/b', '<test>'), /&lt;test&gt;/);
+});
+
+test('provider rejection exposes only the HTTP status and numeric code', async () => {
+  await assert.rejects(placeVoiceCall(config, 'example', async () => new Response(JSON.stringify({code: 20003, message:'private provider response'}), {status:401})), err => {
+    assert.equal(err.httpStatus,401);
+    assert.equal(err.providerCode,20003);
+    assert.equal(err.message.includes('private provider response'),false);
+    return true;
+  });
 });
