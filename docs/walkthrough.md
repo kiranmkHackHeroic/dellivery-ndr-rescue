@@ -42,4 +42,4 @@ For week one, measure RTO rate and eventual re-attempt success against a matched
 
 **How do you handle a lost response?** The pending mutation and idempotency key are stored before the write. The client retries with that key. If retries are exhausted, the conversation moves to needs_review; an operator retry reuses the key.
 
-**What is not production-ready?** The sandbox tenant endpoint has returned 500; persistent storage is required; no WhatsApp transport, external durable queue, production identity system, or retention policy exists. Brand policy is configurable and polling opens local chats.
+**What is not production-ready?** The sandbox tenant endpoint previously returned 500, though a live tenant creation, feed retrieval and re-attempt write succeeded on 26 Dec 2026; persistent storage is required; no WhatsApp transport, external durable queue, production identity system, or retention policy exists. Brand policy is configurable and polling opens local chats.
