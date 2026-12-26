@@ -1,6 +1,6 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json agent.js server.js tms.js sandbox.js ./
+COPY package.json agent.js server.js tms.js sandbox.js brands.js ./
 COPY public ./public
 RUN mkdir -p /data && chown node:node /data
 USER node
