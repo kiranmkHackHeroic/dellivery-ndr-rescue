@@ -1,0 +1,63 @@
+{
+  "description": "Offline route replay with fake TMS; redirect and no-promise check non-mutation and reply presence, not linguistic quality; no live provider tested.",
+  "total": 300,
+  "passed": 300,
+  "accuracy": 100,
+  "byAction": {
+    "address_update": {
+      "passed": 55,
+      "total": 55
+    },
+    "reattempt": {
+      "passed": 97,
+      "total": 97
+    },
+    "rto": {
+      "passed": 26,
+      "total": 26
+    },
+    "opt_out": {
+      "passed": 15,
+      "total": 15
+    },
+    "close_politely": {
+      "passed": 20,
+      "total": 20
+    },
+    "prepaid": {
+      "passed": 31,
+      "total": 31
+    },
+    "redirect": {
+      "passed": 18,
+      "total": 18
+    },
+    "no_promise": {
+      "passed": 17,
+      "total": 17
+    },
+    "no_reply": {
+      "passed": 21,
+      "total": 21
+    }
+  },
+  "byLanguage": {
+    "en": {
+      "passed": 94,
+      "total": 94
+    },
+    "hinglish": {
+      "passed": 88,
+      "total": 88
+    },
+    "hi": {
+      "passed": 69,
+      "total": 69
+    },
+    "ta": {
+      "passed": 49,
+      "total": 49
+    }
+  },
+  "failures": []
+}
