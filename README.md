@@ -1,6 +1,6 @@
 # Dellivery NDR Rescue
 
-A small, single-process Node.js 22 prototype: TMS sandbox → customer chat simulator → confirmed write-back → operator timeline. Read [discovery](docs/discovery.md) first. No npm packages or LLM API keys are needed. The language agent is rules and templates, not an LLM; this is a deliberate, explainable trade-off and is not a claim of broad multilingual accuracy.
+A small, single-process Node.js 22 prototype: TMS sandbox → customer chat simulator → confirmed write-back → operator timeline. Read [discovery](docs/discovery.md) first. No npm packages or LLM API keys are needed. The language agent is rules and templates, not an LLM; this is a deliberate, explainable trade-off and is not a claim of broad multilingual accuracy. Sandbox tenant creation retries transient network, 429 and 5xx failures with one idempotency key, so a lost response does not deliberately create a second test tenant.
 
 ## Run locally
 
