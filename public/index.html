@@ -1,8 +1,642 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dellivery Rescue</title><style>
-:root{font:15px system-ui;color:#1d2b35;background:#f2f6f5}*{box-sizing:border-box}body{margin:0}header{background:#113d38;color:white;padding:18px 28px;display:flex;justify-content:space-between;align-items:center}header small{color:#b2d1c7}main{max-width:1400px;margin:auto;padding:24px}h1{font-size:20px;margin:0}h2{font-size:17px}button{background:#087f68;color:white;border:0;border-radius:7px;padding:10px 13px;cursor:pointer}button:hover{background:#056b58}input,select{border:1px solid #cbd9d5;border-radius:7px;padding:10px;font:inherit;max-width:100%}.bar,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.bar input{min-width:180px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:20px 0}.card,.panel{background:white;border:1px solid #dce8e3;border-radius:12px;padding:18px}.card strong{display:block;font-size:25px;color:#136e5d}.card span{color:#697d78}.layout{display:grid;grid-template-columns:1fr 1.2fr;gap:16px}.shipment{border:1px solid #e3ece8;border-radius:8px;padding:12px;margin:8px 0;cursor:pointer}.shipment:hover{background:#f2faf7}.shipment small{color:#6b7e78}.conversation{min-height:260px;max-height:440px;overflow:auto;background:#edf5ef;border-radius:8px;padding:12px}.message{padding:9px 12px;background:white;border-radius:9px;margin:8px 0;max-width:90%;white-space:pre-wrap}.customer{background:#d8f4e3;margin-left:auto}.system,.tms,.error{font-size:12px;background:#e1e8e4;color:#52655d}.error{color:#a32626}.status{font-size:12px;color:#bce5d9}#error{color:#a32626;margin:10px 0}.row input{flex:1}.muted{color:#71847e;font-size:13px}@media(max-width:750px){.cards{grid-template-columns:repeat(2,1fr)}.layout{grid-template-columns:1fr}header{padding:16px}}
-</style></head><body><header><div><h1>Dellivery Rescue</h1><small>NDR operations workspace</small></div><span class="status" id="connection">Enter operations token</span></header><main>
-<div class="bar"><input type="password" id="token" placeholder="Operations token"><button onclick="connect()">Connect</button><input id="awb" placeholder="Shipment AWB"><input type="password" id="key" placeholder="TMS sandbox API key"><button onclick="start()">Start conversation</button><button onclick="sandbox()">Create sandbox key</button><button onclick="intake()">Find open NDRs</button><button onclick="retry()">Retry pending write</button></div><div id="error" role="alert"></div>
-<div class="cards"><div class="card"><strong id="contacted">0</strong><span>Contacted</span></div><div class="card"><strong id="resolved">0</strong><span>Resolved requests</span></div><div class="card"><strong id="rescued">0%</strong><span>Rescue requests / contacted</span></div><div class="card"><strong id="time">—</strong><span>Avg. resolution time</span></div></div>
-<div class="layout"><section class="panel"><div class="row"><h2>Shipments</h2><select id="filter" onchange="renderList()"><option value="">All statuses</option><option>active</option><option>resolved</option><option>needs_review</option><option>opted_out</option><option>closed</option></select><input id="search" placeholder="Search AWB" oninput="renderList()"></div><div id="list" class="muted">Connect to view conversations.</div></section><section class="panel"><div class="row"><h2 id="title">Conversation & timeline</h2><button onclick="takeover()">Toggle human takeover</button></div><p id="details" class="muted">Select a shipment. Customer chat below is a sandbox simulator.</p><div id="timeline" class="conversation"></div><p class="muted">Customer simulator</p><div class="row"><input id="customer" placeholder="Type customer message"><button onclick="message('customer')">Send</button></div><p class="muted">Operator reply (requires human takeover)</p><div class="row"><input id="human" placeholder="Type operator reply"><button onclick="message('reply')">Send</button></div></section></div></main><script>
-let token='',rows=[],selected=null,human=false;const $=id=>document.getElementById(id);function err(e){$('error').textContent=e?.message||''}async function api(path,options={}){let r=await fetch(path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:options.body?JSON.stringify(options.body):undefined});let d=await r.json();if(!r.ok)throw Error(d.error||'Request failed');return d}async function connect(){token=$('token').value;try{await refresh();$('connection').textContent='Connected · refreshes every 10 seconds';err()}catch(e){err(e)}}async function refresh(){if(!token)return;let data=await api('/api/conversations');rows=data.conversations;renderList();let resolved=rows.filter(r=>r.status==='resolved');$('contacted').textContent=rows.length;$('resolved').textContent=resolved.length;let rescue=resolved.filter(r=>/^(reattempt|address|prepaid) confirmed$/.test(r.outcome||'')).length;$('rescued').textContent=rows.length?Math.round(rescue*100/rows.length)+'%':'0%';$('time').textContent=resolved.length?Math.round(resolved.reduce((sum,r)=>sum+(new Date(r.updated)-new Date(r.created)),0)/resolved.length/60000)+' min':'—';if(selected)await open(selected)}function renderList(){let f=$('filter').value,q=$('search').value.toLowerCase();let list=rows.filter(r=>(!f||r.status===f)&&r.awb.toLowerCase().includes(q));$('list').replaceChildren();if(!list.length){$('list').textContent='No matching conversations';return}for(let r of list){let div=document.createElement('div');div.className='shipment';let title=document.createElement('strong');title.textContent=r.awb;let sub=document.createElement('small');sub.textContent=' · '+r.status+' · '+r.reason+(r.human?' · human':'');div.append(title,sub);div.onclick=()=>open(r.id);$('list').append(div)}}async function open(id){try{let d=await api('/api/conversations/'+id);selected=id;human=!!d.conversation.human;$('title').textContent='Shipment '+d.conversation.awb;$('details').textContent=d.conversation.status+' · '+d.conversation.language+' · '+(human?'Human takeover':'Agent active');$('timeline').replaceChildren();for(let e of d.events){let div=document.createElement('div');div.className='message '+e.kind;div.textContent=e.kind.toUpperCase()+' · '+new Date(e.created).toLocaleString()+'\n'+e.text;$('timeline').append(div)}}catch(e){err(e)}}async function sandbox(){try{let d=await api('/api/sandbox',{method:'POST',body:{}});$('key').value=d.api_key;$('error').textContent='Sandbox key created. Select Find open NDRs.'}catch(e){err(e)}}async function intake(){try{let d=await api('/api/intake',{method:'POST',body:{tms_api_key:$('key').value}});$('error').textContent=d.awbs.length?'Open AWBs: '+d.awbs.slice(0,30).join(', '):'No new open NDRs found.'}catch(e){err(e)}}async function retry(){if(!selected)return;try{await api('/api/conversations/'+selected+'/retry',{method:'POST',body:{tms_api_key:$('key').value}});$('key').value='';await refresh();err()}catch(e){err(e)}}async function start(){try{let d=await api('/api/conversations',{method:'POST',body:{awb:$('awb').value,tms_api_key:$('key').value}});$('key').value='';selected=d.conversation_id;await refresh();err()}catch(e){err(e)}}async function takeover(){if(!selected)return;try{await api('/api/conversations/'+selected+'/takeover',{method:'POST',body:{enabled:!human}});await refresh()}catch(e){err(e)}}async function message(type){if(!selected)return;let field=type==='reply'?'human':'customer';try{await api('/api/conversations/'+selected+'/'+type,{method:'POST',body:{text:$(field).value}});$(field).value='';await refresh();err()}catch(e){err(e)}}setInterval(()=>refresh().catch(()=>{}),10000);
-</script></body></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dellivery Rescue</title>
+    <style>
+      :root {
+        font: 15px system-ui, sans-serif;
+        color: #1d2b35;
+        background: #f2f6f5;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 28px;
+        color: white;
+        background: #113d38;
+      }
+
+      header small {
+        color: #b2d1c7;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 20px;
+      }
+
+      h2 {
+        font-size: 17px;
+      }
+
+      main {
+        max-width: 1400px;
+        margin: auto;
+        padding: 24px;
+      }
+
+      button {
+        padding: 10px 13px;
+        color: white;
+        background: #087f68;
+        border: 0;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      button:hover {
+        background: #056b58;
+      }
+
+      input,
+      select {
+        max-width: 100%;
+        padding: 10px;
+        font: inherit;
+        border: 1px solid #cbd9d5;
+        border-radius: 7px;
+      }
+
+      .bar,
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .bar input {
+        min-width: 180px;
+      }
+
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 14px;
+        margin: 20px 0;
+      }
+
+      .card,
+      .panel {
+        padding: 18px;
+        background: white;
+        border: 1px solid #dce8e3;
+        border-radius: 12px;
+      }
+
+      .card strong {
+        display: block;
+        color: #136e5d;
+        font-size: 25px;
+      }
+
+      .card span,
+      .muted {
+        color: #697d78;
+      }
+
+      .muted {
+        font-size: 13px;
+      }
+
+      .layout {
+        display: grid;
+        grid-template-columns: 1fr 1.2fr;
+        gap: 16px;
+      }
+
+      .shipment {
+        margin: 8px 0;
+        padding: 12px;
+        border: 1px solid #e3ece8;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+
+      .shipment:hover {
+        background: #f2faf7;
+      }
+
+      .shipment small {
+        color: #6b7e78;
+      }
+
+      .conversation {
+        min-height: 260px;
+        max-height: 440px;
+        overflow: auto;
+        padding: 12px;
+        background: #edf5ef;
+        border-radius: 8px;
+      }
+
+      .message {
+        max-width: 90%;
+        margin: 8px 0;
+        padding: 9px 12px;
+        white-space: pre-wrap;
+        background: white;
+        border-radius: 9px;
+      }
+
+      .customer {
+        margin-left: auto;
+        background: #d8f4e3;
+      }
+
+      .system,
+      .tms,
+      .error {
+        color: #52655d;
+        font-size: 12px;
+        background: #e1e8e4;
+      }
+
+      .error,
+      #error {
+        color: #a32626;
+      }
+
+      .status {
+        color: #bce5d9;
+        font-size: 12px;
+      }
+
+      #error {
+        margin: 10px 0;
+      }
+
+      .row input {
+        flex: 1;
+      }
+
+      @media (max-width: 750px) {
+        .cards {
+          grid-template-columns: repeat(2, 1fr);
+        }
+
+        .layout {
+          grid-template-columns: 1fr;
+        }
+
+        header {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <header>
+      <div>
+        <h1>Dellivery Rescue</h1>
+        <small>NDR operations workspace</small>
+      </div>
+      <span class="status" id="connection">Enter operations token</span>
+    </header>
+
+    <main>
+      <section aria-label="Connection and shipment actions">
+        <div class="bar">
+          <input
+            id="token"
+            type="password"
+            placeholder="Operations token"
+            aria-label="Operations token"
+          />
+          <button type="button" onclick="connect()">Connect</button>
+
+          <input id="awb" placeholder="Shipment AWB" aria-label="Shipment AWB" />
+          <input
+            id="key"
+            type="password"
+            placeholder="TMS sandbox API key"
+            aria-label="TMS sandbox API key"
+          />
+          <button type="button" onclick="startConversation()">Start conversation</button>
+          <button type="button" onclick="createSandboxKey()">
+            Create sandbox key
+          </button>
+          <button type="button" onclick="findOpenNdrs()">Find open NDRs</button>
+          <button type="button" onclick="pollNow()">Import &amp; contact NDRs</button>
+          <button type="button" onclick="retryPendingWrite()">
+            Retry pending write
+          </button>
+        </div>
+
+        <p class="muted">
+          Local demo uses synthetic shipments and simulated TMS writes. Use a
+          real sandbox key for actual TMS integration.
+        </p>
+        <div class="bar">
+          <select id="demoAwb" aria-label="Local demo scenario">
+            <option value="DEMO-HI-001">Demo · Hinglish unreachable</option>
+            <option value="DEMO-EN-002">Demo · English address</option>
+            <option value="DEMO-TA-003">Demo · Tamil refused</option>
+          </select>
+          <button type="button" onclick="startLocalDemo()">
+            Start local demo
+          </button>
+        </div>
+        <p id="poll-status" class="muted">Automatic intake disabled until a TMS key is configured.</p>
+        <div id="error" role="alert" aria-live="polite"></div>
+      </section>
+
+      <div class="bar"><label for="metrics-scope">Metrics:</label><select id="metrics-scope" onchange="renderMetrics()"><option value="live">Real sandbox</option><option value="demo">Synthetic demo</option></select></div>
+      <section class="cards" aria-label="Conversation metrics">
+        <div class="card">
+          <strong id="contacted">0</strong>
+          <span>Contacted</span>
+        </div>
+        <div class="card">
+          <strong id="resolved">0</strong>
+          <span>Resolved requests</span>
+        </div>
+        <div class="card">
+          <strong id="rescued">0%</strong>
+          <span>Rescue requests / contacted</span>
+        </div>
+        <div class="card">
+          <strong id="time">—</strong>
+          <span>Avg. resolution time</span>
+        </div>
+      </section>
+      <p id="savings" class="muted">Potential savings estimate: —</p>
+
+      <div class="layout">
+        <section class="panel" aria-labelledby="shipments-title">
+          <div class="row">
+            <h2 id="shipments-title">Shipments</h2>
+            <select
+              id="filter"
+              aria-label="Filter conversations by status"
+              onchange="renderConversationList()"
+            >
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="resolved">Resolved</option>
+              <option value="needs_review">Needs review</option>
+              <option value="opted_out">Opted out</option>
+              <option value="closed">Closed</option>
+            </select>
+            <input
+              id="search"
+              placeholder="Search AWB"
+              aria-label="Search by AWB"
+              oninput="renderConversationList()"
+            />
+          </div>
+          <div id="list" class="muted">Connect to view conversations.</div>
+        </section>
+
+        <section class="panel" aria-labelledby="timeline-title">
+          <div class="row">
+            <h2 id="title">Conversation &amp; timeline</h2>
+            <button type="button" onclick="toggleHumanTakeover()">
+              Toggle human takeover
+            </button>
+            <a id="chat-link" target="_blank" rel="noopener noreferrer" hidden>Open customer chat</a>
+          </div>
+          <p id="details" class="muted">
+            Select a shipment. Customer chat below is a sandbox simulator.
+          </p>
+          <div id="timeline" class="conversation" aria-live="polite"></div>
+
+          <p class="muted">Customer simulator</p>
+          <div class="row">
+            <input
+              id="customer"
+              placeholder="Type customer message"
+              aria-label="Customer message"
+            />
+            <button type="button" onclick="sendMessage('customer')">Send</button>
+          </div>
+
+          <p class="muted">Operator reply (requires human takeover)</p>
+          <div class="row">
+            <input
+              id="human"
+              placeholder="Type operator reply"
+              aria-label="Operator reply"
+            />
+            <button type="button" onclick="sendMessage('reply')">Send</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      let operationsToken = '';
+      let conversations = [];
+      let selectedConversationId = null;
+      let humanTakeoverEnabled = false;
+      let metrics = null;
+
+      const element = (id) => document.getElementById(id);
+
+      function showError(error) {
+        element('error').textContent = error?.message || '';
+      }
+
+      async function apiRequest(path, options = {}) {
+        const response = await fetch(path, {
+          ...options,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${operationsToken}`,
+          },
+          body: options.body ? JSON.stringify(options.body) : undefined,
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+          throw new Error(result.error || 'Request failed');
+        }
+
+        return result;
+      }
+
+      async function connect() {
+        operationsToken = element('token').value;
+
+        try {
+          await refreshConversations();
+          element('connection').textContent =
+            'Connected · refreshes every 10 seconds';
+          showError();
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function refreshConversations() {
+        if (!operationsToken) {
+          return;
+        }
+
+        const result = await apiRequest('/api/conversations');
+        conversations = result.conversations;
+        metrics = result.metrics;
+        const poll = result.polling;
+        if (poll) element('poll-status').textContent = `${poll.automatic ? 'Automatic intake on' : 'Manual intake'} · ${poll.busy ? 'Running' : poll.error || (poll.lastRun ? `${poll.started} new chats · ${new Date(poll.lastRun).toLocaleTimeString()}` : 'No poll yet')}`;
+        renderConversationList();
+        renderMetrics();
+
+        if (selectedConversationId) {
+          await openConversation(selectedConversationId);
+        }
+      }
+
+      function renderMetrics() {
+        const data = metrics?.[element('metrics-scope').value];
+        if (!data) return;
+        element('contacted').textContent = data.contacted;
+        element('resolved').textContent = data.resolved;
+        element('rescued').textContent = `${data.rescuePercent}%`;
+        element('time').textContent = data.avgMinutes === null ? '—' : `${data.avgMinutes} min`;
+        const cost = data.costPerRescue === null ? 'cost unavailable' : `₹${data.costPerRescue.toFixed(2)} / confirmed rescue`;
+        element('savings').textContent = `Potential savings ₹${data.potentialSavingsMin}–₹${data.potentialSavingsMax} (assuming delivery succeeds) · ${cost}`;
+      }
+
+      async function pollNow() {
+        try {
+          element('poll-status').textContent = 'Importing open NDRs…';
+          await apiRequest('/api/poll', { method: 'POST', body: { tms_api_key: element('key').value } });
+          await refreshConversations();
+        } catch (error) { showError(error); await refreshConversations().catch(() => {}); }
+      }
+
+      function renderConversationList() {
+        const statusFilter = element('filter').value;
+        const searchText = element('search').value.toLowerCase();
+        const visibleConversations = conversations.filter((conversation) => {
+          const matchesStatus =
+            !statusFilter || conversation.status === statusFilter;
+          const matchesAwb = conversation.awb
+            .toLowerCase()
+            .includes(searchText);
+
+          return matchesStatus && matchesAwb;
+        });
+        const list = element('list');
+
+        list.replaceChildren();
+
+        if (visibleConversations.length === 0) {
+          list.textContent = 'No matching conversations';
+          return;
+        }
+
+        for (const conversation of visibleConversations) {
+          const item = document.createElement('div');
+          const awb = document.createElement('strong');
+          const summary = document.createElement('small');
+
+          item.className = 'shipment';
+          awb.textContent = conversation.awb;
+          summary.textContent =
+            ` · ${conversation.status} · ${conversation.reason}` +
+            (conversation.human ? ' · human' : '');
+
+          item.append(awb, summary);
+          item.addEventListener('click', () => {
+            openConversation(conversation.id);
+          });
+          list.append(item);
+        }
+      }
+
+      async function openConversation(conversationId) {
+        try {
+          const result = await apiRequest(
+            `/api/conversations/${conversationId}`,
+          );
+
+          selectedConversationId = conversationId;
+          humanTakeoverEnabled = Boolean(result.conversation.human);
+          element('title').textContent =
+            `Shipment ${result.conversation.awb}`;
+          element('details').textContent =
+            `${result.conversation.status} · ${result.conversation.language} · ${result.conversation.brand} · ` +
+            (humanTakeoverEnabled ? 'Human takeover' : 'Agent active');
+
+          const chatLink = element('chat-link');
+          chatLink.href = `/chat/${conversationId}`;
+          chatLink.hidden = false;
+          const timeline = element('timeline');
+          timeline.replaceChildren();
+
+          for (const event of result.events) {
+            const message = document.createElement('div');
+
+            message.className = `message ${event.kind}`;
+            message.textContent =
+              `${event.kind.toUpperCase()} · ${new Date(
+                event.created,
+              ).toLocaleString()}\n${event.text}`;
+            timeline.append(message);
+          }
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function startLocalDemo() {
+        try {
+          const result = await apiRequest('/api/demo/start', {
+            method: 'POST',
+            body: { awb: element('demoAwb').value },
+          });
+
+          selectedConversationId = result.conversation_id;
+          element('metrics-scope').value = 'demo';
+          await refreshConversations();
+          showError(
+            new Error(
+              'Local demo: simulated TMS writes only; no external shipment is changed.',
+            ),
+          );
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function createSandboxKey() {
+        try {
+          const result = await apiRequest('/api/sandbox', {
+            method: 'POST',
+            body: {},
+          });
+
+          element('key').value = result.api_key;
+          showError(
+            new Error('Sandbox key created. Select Find open NDRs.'),
+          );
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function findOpenNdrs() {
+        try {
+          const result = await apiRequest('/api/intake', {
+            method: 'POST',
+            body: { tms_api_key: element('key').value },
+          });
+          const message = result.awbs.length
+            ? `Open AWBs: ${result.awbs.slice(0, 30).join(', ')}`
+            : 'No new open NDRs found.';
+
+          showError(new Error(message));
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function retryPendingWrite() {
+        if (!selectedConversationId) {
+          return;
+        }
+
+        try {
+          await apiRequest(
+            `/api/conversations/${selectedConversationId}/retry`,
+            {
+              method: 'POST',
+              body: { tms_api_key: element('key').value },
+            },
+          );
+
+          element('key').value = '';
+          await refreshConversations();
+          showError();
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function startConversation() {
+        try {
+          const result = await apiRequest('/api/conversations', {
+            method: 'POST',
+            body: {
+              awb: element('awb').value,
+              tms_api_key: element('key').value,
+            },
+          });
+
+          element('key').value = '';
+          selectedConversationId = result.conversation_id;
+          await refreshConversations();
+          showError();
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function toggleHumanTakeover() {
+        if (!selectedConversationId) {
+          return;
+        }
+
+        try {
+          await apiRequest(
+            `/api/conversations/${selectedConversationId}/takeover`,
+            {
+              method: 'POST',
+              body: { enabled: !humanTakeoverEnabled },
+            },
+          );
+
+          await refreshConversations();
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      async function sendMessage(type) {
+        if (!selectedConversationId) {
+          return;
+        }
+
+        const field = type === 'reply' ? 'human' : 'customer';
+        const text = element(field).value;
+
+        try {
+          await apiRequest(
+            `/api/conversations/${selectedConversationId}/${type}`,
+            {
+              method: 'POST',
+              body: { text },
+            },
+          );
+
+          element(field).value = '';
+          await refreshConversations();
+          showError();
+        } catch (error) {
+          showError(error);
+        }
+      }
+
+      // Keep the operator's list up to date while the console is open.
+      window.setInterval(() => {
+        refreshConversations().catch(showError);
+      }, 10_000);
+
+    </script>
+  </body>
+</html>

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Dellivery · Delivery support</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px system-ui, sans-serif; background: #edf3f1; color: #20382f; }
+    main { max-width: 620px; margin: auto; min-height: 100dvh; background: #fff; display: flex; flex-direction: column; }
+    header { padding: 20px; background: #145b49; color: white; }
+    h1 { font-size: 18px; margin: 0 0 5px; }
+    p { margin: 0; font-size: 13px; }
+    #messages { flex: 1; min-height: 50vh; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .message { border-radius: 12px; padding: 11px 14px; max-width: 85%; background: #edf3f1; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .customer { align-self: flex-end; background: #cfebda; }
+    .human { background: #e7e8fc; }
+    form { display: flex; gap: 8px; padding: 15px; border-top: 1px solid #ddd; }
+    input { flex: 1; min-width: 0; padding: 12px; border: 1px solid #ccd5cf; border-radius: 8px; font: inherit; }
+    button { border: 0; background: #145b49; color: white; border-radius: 8px; padding: 12px 16px; font: inherit; }
+    #status { padding: 8px 16px; color: #596c61; }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>Dellivery delivery support</h1><p>Sandbox customer chat · Send STOP to opt out</p></header>
+  <div id="messages" role="log" aria-live="polite"></div>
+  <p id="status" role="status">Connecting…</p>
+  <form id="form"><input id="message" maxlength="2000" required placeholder="Type your message" aria-label="Your message"><button id="send">Send</button></form>
+</main>
+<script>
+  const endpoint = '/api/chat/' + location.pathname.split('/').pop();
+  const status = document.getElementById('status');
+  const messages = document.getElementById('messages');
+  const field = document.getElementById('message');
+  const send = document.getElementById('send');
+  let sending = false;
+  let lastCount = -1;
+  async function refresh(text) {
+    const response = await fetch(endpoint, text === undefined ? {} : {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text})
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Chat unavailable');
+    if (data.messages.length !== lastCount) {
+      messages.replaceChildren(...data.messages.map(item => {
+        const bubble = document.createElement('div');
+        bubble.className = 'message ' + item.kind;
+        bubble.textContent = item.text;
+        return bubble;
+      }));
+      lastCount = data.messages.length;
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+    status.textContent = data.human ? 'Operations team connected' : 'Status: ' + data.status.replaceAll('_', ' ');
+    field.disabled = send.disabled = ['opted_out', 'closed'].includes(data.status) || sending;
+  }
+  document.getElementById('form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (sending) return;
+    sending = true; send.disabled = true;
+    try { await refresh(field.value); field.value = ''; }
+    catch (error) { status.textContent = error.message; }
+    finally { sending = false; await refresh().catch(error => status.textContent = error.message); }
+  });
+  refresh().catch(error => status.textContent = error.message);
+  setInterval(() => { if (!sending) refresh().catch(() => {}); }, 5000);
+</script>
+</body>
+</html>
