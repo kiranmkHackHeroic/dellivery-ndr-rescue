@@ -26,3 +26,10 @@ test('sandbox tenant surfaces a useful non-retryable API error',async()=>{
     sleep:async()=>assert.fail('400 must not be retried'),
   }),/HTTP 400 — invalid tenant/);
 });
+
+test('sandbox tenant exposes plain-text server errors for diagnosis',async()=>{
+  await assert.rejects(()=>createSandboxTenant({
+    fetchFn:async()=>new Response('upstream gateway unavailable',{status:500}),
+    sleep:async()=>{},
+  }),/HTTP 500 — upstream gateway unavailable/);
+});
