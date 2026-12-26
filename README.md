@@ -34,7 +34,7 @@ Open `http://localhost:3000`, enter the operations token, and connect. The selec
 
 ### Automated intake and configuration
 
-Set `TMS_API_KEY` in the deployment environment to your tenant key to enable polling every five minutes. The poller imports open NDRs in pages, starts at most 100 new conversations per cycle, suppresses repeats for the same tenant/NDR, and recovers confirmed pending writes. An operator can also click **Import & contact NDRs** using an entered key. Opening a chat creates its first message; the app does not deliver the URL to customers over an external messaging provider.
+Set `TMS_API_KEY` in the deployment environment to your tenant key to enable polling every five minutes. To obtain the value, connect to the console, choose **Create sandbox key**, then **Copy sandbox key** and paste the value into the deployment provider’s secret environment setting. Do not paste it into GitHub or a public document. The poller imports open NDRs in pages, starts at most 100 new conversations per cycle, suppresses repeats for the same tenant/NDR, and recovers confirmed pending writes. An operator can also click **Import & contact NDRs** using an entered key. Opening a chat creates its first message; the app does not deliver the URL to customers over an external messaging provider.
 
 Optional settings:
 
