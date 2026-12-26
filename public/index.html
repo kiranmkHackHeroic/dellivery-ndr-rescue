@@ -229,6 +229,7 @@
           <button type="button" onclick="createSandboxKey()">
             Create sandbox key
           </button>
+          <button type="button" onclick="copySandboxKey()">Copy sandbox key</button>
           <button type="button" onclick="findOpenNdrs()">Find open NDRs</button>
           <button type="button" onclick="pollNow()">Import &amp; contact NDRs</button>
           <button type="button" onclick="retryPendingWrite()">
@@ -523,10 +524,24 @@
 
           element('key').value = result.api_key;
           showError(
-            new Error('Sandbox key created. Select Find open NDRs.'),
+            new Error('Sandbox key created. Find open NDRs or copy the key for your deployment settings.'),
           );
         } catch (error) {
           showError(error);
+        }
+      }
+
+      async function copySandboxKey() {
+        const key = element('key').value;
+        if (!key) {
+          showError(new Error('Create or enter a sandbox key first.'));
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(key);
+          showError(new Error('Sandbox key copied. Paste only into your trusted deployment settings.'));
+        } catch {
+          showError(new Error('Clipboard access failed. Allow clipboard access in your browser and try again.'));
         }
       }
 
