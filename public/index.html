@@ -232,6 +232,8 @@
           <button type="button" onclick="copySandboxKey()">Copy sandbox key</button>
           <button type="button" onclick="findOpenNdrs()">Find open NDRs</button>
           <button type="button" onclick="pollNow()">Import &amp; contact NDRs</button>
+          <input type="password" id="backup-passphrase" aria-label="Backup passphrase" placeholder="Backup passphrase (16+ chars)" autocomplete="new-password"/>
+          <button type="button" onclick="downloadEncryptedBackup()">Download encrypted backup</button>
           <button type="button" onclick="retryPendingWrite()">
             Retry pending write
           </button>
@@ -308,6 +310,8 @@
             <button type="button" onclick="toggleHumanTakeover()">
               Toggle human takeover
             </button>
+            <button type="button" onclick="verifyTms()">Verify TMS read-back</button>
+            <button type="button" onclick="startVoiceTest()">Call authorized test number</button>
             <a id="chat-link" target="_blank" rel="noopener noreferrer" hidden>Open customer chat</a>
           </div>
           <p id="details" class="muted">
@@ -560,6 +564,44 @@
         } catch (error) {
           showError(error);
         }
+      }
+
+      async function downloadEncryptedBackup() {
+        const field = element('backup-passphrase');
+        const passphrase = field.value;
+        if (passphrase.length < 16) return showError(new Error('Choose a private backup passphrase of at least 16 characters.'));
+        field.value = '';
+        try {
+          const response = await fetch('/api/backup', { method: 'POST', headers: {
+            Authorization: `Bearer ${operationsToken}`, 'Content-Type': 'application/json'
+          }, body: JSON.stringify({ passphrase }) });
+          if (!response.ok) throw new Error('Backup failed; check your connection and operator token.');
+          const url = URL.createObjectURL(await response.blob());
+          const link = document.createElement('a');
+          link.href = url; link.download = 'dellivery-rescue.ndrbak'; link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showError(new Error('Encrypted backup prepared. Keep the file and passphrase separately.'));
+        } catch (error) { showError(error); }
+      }
+
+      async function verifyTms() {
+        if (!selectedConversationId) return;
+        try {
+          const result = await apiRequest(`/api/conversations/${selectedConversationId}/readback`);
+          const eventTypes = result.timeline.map(event => event.type).join(', ');
+          showError(new Error(`Independent TMS GET: ${result.status || 'status not supplied'} · ${result.payment_mode || ''} · ${eventTypes || 'timeline types not supplied'}`));
+          await openConversation(selectedConversationId);
+        } catch (error) { showError(error); }
+      }
+
+      async function startVoiceTest() {
+        if (!selectedConversationId) return;
+        if (!confirm('Place one outbound call to the configured, authorized test destination?')) return;
+        try {
+          await apiRequest(`/api/conversations/${selectedConversationId}/voice-test`, { method: 'POST', body: {} });
+          await openConversation(selectedConversationId);
+          showError(new Error('Provider accepted outbound test call. Check the voice timeline for status.'));
+        } catch (error) { showError(error); }
       }
 
       async function retryPendingWrite() {
