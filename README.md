@@ -83,6 +83,6 @@ The route tests use a fake TMS and cover a lost write response, repeated idempot
 
 ## Deployment limits
 
-Use one app replica and a persistent disk for SQLite. Render's free instance has ephemeral storage, so conversation data can reset on restart. The external sandbox tenant endpoint has returned HTTP 500; retry handling cannot fix an upstream failure. The synthetic demo lets a reviewer exercise the conversation flow during that outage, but it is not evidence of real TMS writes.
+Use one app replica and a persistent disk for SQLite. Render's free instance has ephemeral storage, so conversation data can reset on restart. The external sandbox tenant endpoint previously returned HTTP 500; during live verification on 26 Dec 2026 tenant creation, NDR retrieval and a confirmed re-attempt write succeeded. Retry handling cannot fix a sustained upstream outage. The synthetic demo lets a reviewer exercise the conversation flow during that outage, but it is not evidence of real TMS writes.
 
 This is a five-day pilot prototype, not a production customer-contact system. It does not include outbound WhatsApp delivery, a reliable external notification channel, a durable external job queue, a production identity system, encryption-at-rest, retention controls, or outbound voice calls. The one reminder is written to the in-app timeline, not sent to a customer through WhatsApp.

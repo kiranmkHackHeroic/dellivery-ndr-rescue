@@ -138,12 +138,12 @@ function saveConversation(conversation) {
       JSON.stringify(conversation.state),
       now(),
       conversation.reminder_sent,
-      conversation.human,
+      Number(Boolean(conversation.human)),
       conversation.id,
     );
 }
 
-async function listNdrEvents(apiKey, requestedAwb) {
+async function listNdrEvents(apiKey, requestedAwb, maxPages = Infinity) {
   if (apiKey === DEMO_KEY) {
     return demoShipments.filter(
       (shipment) => !requestedAwb || shipment.awb === String(requestedAwb),
@@ -154,12 +154,12 @@ async function listNdrEvents(apiKey, requestedAwb) {
   const seenPages = new Set();
   let page = 1;
 
-  while (page) {
+  while (page && seenPages.size < maxPages) {
     if (seenPages.has(String(page))) throw new Error('TMS pagination repeated a page');
     seenPages.add(String(page));
     const awbQuery = requestedAwb
       ? `awb=${encodeURIComponent(requestedAwb)}&`
-      : '';
+      : 'status=open&';
     const result = await tms(
       apiKey,
       `/v1/ndr?${awbQuery}page=${encodeURIComponent(page)}&per_page=50`,
@@ -887,7 +887,9 @@ export const server = http.createServer(async (request, response) => {
         return;
       }
 
-      const ndrEvents = await listNdrEvents(body.tms_api_key);
+      // Interactive lookup only needs a small preview. The background worker
+      // still follows every page, without making an operator wait for 2,000 events.
+      const ndrEvents = await listNdrEvents(body.tms_api_key, undefined, 1);
       const awbs = [];
 
       for (const ndr of ndrEvents) {
@@ -911,7 +913,7 @@ export const server = http.createServer(async (request, response) => {
         }
       }
 
-      sendJson(response, 200, { awbs });
+      sendJson(response, 200, { awbs, preview: true });
       return;
     }
 
@@ -1015,7 +1017,7 @@ export const server = http.createServer(async (request, response) => {
         const conversation = readConversation(conversationId);
         if (!conversation) return { status: 404, body: { error: 'Not found' } };
         if (conversation.status !== 'active') return { status: 409, body: { error: 'Only active conversations can be taken over' } };
-        conversation.human = body.enabled !== false;
+        conversation.human = body.enabled !== false ? 1 : 0;
         saveConversation(conversation);
         addEvent(conversationId, 'system', conversation.human ? 'Human takeover enabled' : 'Agent resumed');
         return { status: 200, body: { ok: true } };
