@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
+import { createHmac } from 'node:crypto';
 
 process.env.DB_PATH = ':memory:';
 process.env.OPS_TOKEN = 'test';
@@ -11,6 +12,10 @@ const tmsWrites = [];
 let reattemptCount = 0;
 
 globalThis.fetch = async (url, options) => {
+  if (url.includes('api.twilio.com')) return new Response(JSON.stringify({sid: 'CA' + 'a'.repeat(32)}));
+  if (url.includes('/v1/shipments/') && options.method === 'GET') {
+    return new Response(JSON.stringify({ status: 'rto_confirmed', timeline: [{ action: 'rto', created_at: '2026-12-27T01:00:00Z' }], customer_name: 'private-test' }));
+  }
   if (url.includes('/v1/ndr?')) {
     const requestedAwb = new URL(url).searchParams.get('awb') || 'TEST';
     return new Response(
@@ -267,4 +272,47 @@ test('human takeover persists, accepts an operator reply, and resumes the agent'
   const after = await request('GET', path, {}, true);
   assert.equal(after.body.conversation.human, 0);
   assert.ok(after.body.events.some(event => event.kind === 'human' && event.text === 'We can help.'));
+});
+
+test('independent shipment read-back is operator-only and masks unrelated customer data', async () => {
+  const start = await request('POST', '/api/eval/conversations', { awb: 'READBACK', tms_api_key: 'readback-key' });
+  const path = '/api/conversations/' + start.body.conversation_id + '/readback';
+  assert.equal((await request('GET', path)).status, 401);
+  const result = await request('GET', path, {}, true);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.status, 'rto_confirmed');
+  assert.equal(result.body.timeline[0].type, 'rto');
+  assert.equal(JSON.stringify(result.body).includes('private-test'), false);
+});
+
+function signedCallback(id, step, fields) {
+  const path = '/api/voice/' + id + '/' + step;
+  const form = new URLSearchParams({ CallSid: 'CA' + 'a'.repeat(32), ...fields });
+  let data = process.env.PUBLIC_BASE_URL + path;
+  for (const key of [...form.keys()].sort()) data += key + form.get(key);
+  const signature = createHmac('sha1', process.env.TWILIO_AUTH_TOKEN).update(data).digest('base64');
+  return new Promise(resolve => {
+    const req = Readable.from([Buffer.from(form.toString())]);
+    req.method = 'POST'; req.url = path; req.headers = { 'x-twilio-signature': signature };
+    server.emit('request', req, { writeHead(code) { this.code = code; }, end(body) { resolve({status:this.code,body}); } });
+  });
+}
+
+test('voice pilot reserves only one call, confirms keypad outcome and rejects duplicate confirmation', async () => {
+  Object.assign(process.env,{ VOICE_ENABLED:'true', TWILIO_ACCOUNT_SID:'AC'+'b'.repeat(32), TWILIO_AUTH_TOKEN:'test', TWILIO_FROM:'+12025550100', VOICE_TEST_TO:'+12025550101', VOICE_TEST_AWB:'VOICE', PUBLIC_BASE_URL:'https://example.test' });
+  const start = await request('POST','/api/eval/conversations',{awb:'VOICE',tms_api_key:'voice-test-key'});
+  const id = start.body.conversation_id;
+  const route = '/api/conversations/'+id+'/voice-test';
+  assert.equal((await request('POST',route,{},true)).status,200);
+  assert.equal((await request('POST',route,{},true)).status,409);
+  assert.equal((await request('POST','/api/voice/'+id+'/menu')).status,403);
+  assert.match((await signedCallback(id,'menu',{})).body,/<Gather/);
+  assert.match((await signedCallback(id,'choice',{Digits:'2'})).body,/<Gather/);
+  const before = tmsWrites.filter(x=>x.url.endsWith('/VOICE/rto')).length;
+  await signedCallback(id,'confirm',{Digits:'1'});
+  await signedCallback(id,'confirm',{Digits:'1'});
+  assert.equal(tmsWrites.filter(x=>x.url.endsWith('/VOICE/rto')).length,before+1);
+  const detail = await request('GET','/api/conversations/'+id,{},true);
+  assert.equal(detail.body.conversation.status,'resolved');
+  delete process.env.VOICE_ENABLED;
 });

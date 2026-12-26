@@ -40,3 +40,11 @@ test('accepts dates within the delivery window except Sunday', () => {
   assert.equal(parseSlot('2026-12-27 morning', today), null);
   assert.equal(parseSlot('2026-12-30 evening', today), null);
 });
+
+test('a replacement address is parsed afresh and retains a landmark after the pin', () => {
+  const intent = classify('12 Test Street, Bengaluru, 560019, near City Library', {
+    city: 'Bengaluru',
+    addressDraft: { line1: 'Old address', pincode: '560001', city: 'Bengaluru', landmark: '' },
+  });
+  assert.deepEqual(intent.data, { line1: '12 Test Street', city: 'Bengaluru', pincode: '560019', landmark: 'City Library' });
+});
