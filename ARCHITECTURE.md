@@ -117,7 +117,7 @@ When `ENABLE_EVAL=true`, both exact routes are available without the operator to
 | POST `/api/eval/conversations` | `{"awb":"...","tms_api_key":"..."}` | `{"conversation_id":"...","messages":[{"text":"..."}]}` |
 | POST `/api/eval/conversations/{id}/messages` | `{"text":"..."}` | `{"messages":[{"text":"..."}]}` after required external actions |
 
-The operator UI uses separate authenticated APIs. Customer chat uses a random capability identifier. The synthetic local demo uses the same orchestrator but labels its writes SIMULATED TMS.
+The operator UI uses separate authenticated APIs. A public reviewer session has a random 30-minute token and can access only its own synthetic conversation IDs (six scenarios per session). The server denies external intake, backup, TMS read-back and voice routes to reviewer tokens. Customer chat uses a random capability identifier. The synthetic local demo uses the same orchestrator but labels its writes SIMULATED TMS.
 
 ## Trade-offs and production plan
 
@@ -128,7 +128,7 @@ The operator UI uses separate authenticated APIs. Customer chat uses a random ca
 | Polling | Works without reliable webhooks | Feed delay and request budget; use webhook plus polling reconciliation at scale |
 | Stable idempotency key | Handles response loss without changing the logical operation | Provider must honor the key; reconcile uncertain state rather than guessing |
 | Web chat and optional voice pilot | Easy evaluator access to conversation flow; no paid messaging integration required | In-app messages/reminders are not external WhatsApp delivery; call only consenting allowlisted destination; verify keypad mutation live |
-| Operator token and capability links | Simple isolated sandbox access | Replace with RBAC, authenticated customer sessions, encryption at rest, retention policies and audit controls for production |
+| Operator token, reviewer scope and capability links | Simple isolated sandbox access | Replace with RBAC, authenticated customer sessions, encryption at rest, retention policies and audit controls for production |
 | Render free deployment | No hosting cost for evaluation | Cold starts, temporary filesystem and no uptime guarantee; encrypted manual snapshots reduce but cannot eliminate data loss |
 
 Success metrics must use matched baseline/control and later TMS delivery outcomes; a confirmed recovery action is a proxy, not proof of delivery or prevented RTO. Measure RTO rate, successful re-attempt delivery, contact rate, opt-outs, time to resolve, incorrect writes and cost per confirmed rescue. See [discovery](docs/discovery.md), [evaluation map](docs/evaluation-map.md), and [walkthrough](docs/walkthrough.md).

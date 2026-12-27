@@ -115,7 +115,7 @@ The app's SQLite path already supports a persistent volume at `/data/rescue.db`;
 
 **Local test login (synthetic data only):** From a clean checkout with Node.js 22.13+, run `OPS_TOKEN=local-review-demo ENABLE_EVAL=true npm start`. Open http://localhost:3000, enter `local-review-demo` in the operations token field and click Connect. Start local demo, choose Hinglish unreachable, supply an eligible date (within three days, not Sunday), morning, then yes. The timeline must say SIMULATED TMS. This is an intentionally non-secret example for local use only; never use it on a public deployment. No external account or TMS key is required for the synthetic flow.
 
-**Hosted evaluation:** The public landing page may take time to wake on free Render. Both required evaluation endpoints are intended for automated testing without an operations login, using the evaluator's own authorized sandbox tenant API key and AWB. The live operations console requires a private deployment token; do not publish it in Git, the video, or public submission text. If manual authenticated console access is required, arrange a secure evaluator credential handoff. The public repo intentionally contains no production/test account passwords or provider credentials.
+**Hosted evaluation:** The public landing page may take time to wake on free Render. Select **Try reviewer demo** for a private, temporary 30-minute synthetic dashboard session (up to six scenarios), without any operations token. It exposes only conversations created in that reviewer session, including human takeover, timeline, metrics and chat. It cannot call actual TMS, access private shipments, download backups or initiate voice calls. Both required evaluation endpoints are intended for automated testing without an operations login, using the evaluator's own authorized sandbox tenant API key and AWB. The live operations console requires a private deployment token; do not publish it in Git, the video, or public submission text. If manual authenticated console access is required, arrange a secure evaluator credential handoff. The public repo intentionally contains no production/test account passwords or provider credentials.
 
 **Environment template:** Copy `.env.example` for reference and configure the listed variables in the shell or Render environment. The app does not auto-load .env files; use environment exports or Node's explicit `--env-file` option. Keep the actual .env file untracked.
 
@@ -131,7 +131,7 @@ The app's SQLite path already supports a persistent volume at `/data/rescue.db`;
 | M6 Safety | STOP, no false refund/discount promises, no customer LLM prompts; SQLite timeline requires disk protection |
 | G1 Evaluation | 300/300 defined offline route checks; cost/rescue estimate is a proxy |
 | G2 Brand config | Supported through BRAND_POLICIES_JSON |
-| Bonus | Hindi/Tamil script, live sandbox pincode validation; allowlisted Twilio call tested, full keypad-to-TMS live verification pending |
+| Bonus | Hindi/Tamil script, live sandbox pincode validation; allowlisted Twilio call tested, application-originated call and completed callback verified; full keypad-to-TMS live verification pending |
 | Deployment | Public Render free service; cold starts and ephemeral storage remain; encrypted manual backup/restore supported |
 
 ## AI usage log
@@ -142,7 +142,7 @@ AI tools were allowed by the challenge and assisted the development. This log re
 |---|---|---|
 | Discovery and architecture | ChatGPT/Codex assisted in interpreting the brief, drafting documentation and mapping requirements | Compare against client brief and code; explain scope and trade-offs in the walkthrough |
 | Implementation | ChatGPT/Codex generated and revised Node.js, JavaScript, agent rules, TMS client, dashboard, voice and backup integration | Local automated tests, syntax and route inspection; prior sandbox testing |
-| Debugging and evaluation | ChatGPT/Codex assisted with sandbox HTTP 500 diagnostics, retry and idempotency tests, dataset replay, deployment troubleshooting and security review | 23 local tests passed on 27 Dec 2026; 300 defined offline route checks passed in earlier replay; live validation errors confirmed for both required API hooks |
+| Debugging and evaluation | ChatGPT/Codex assisted with sandbox HTTP 500 diagnostics, retry and idempotency tests, dataset replay, deployment troubleshooting and security review | 24 local tests passed on 27 Dec 2026; 300 defined offline route checks passed in earlier replay; live validation errors confirmed for both required API hooks |
 | Presentation | Skydive and ChatGPT assisted with screen-recording guidance and narration script | Review the final recording, identify any synthesized narration and verify demonstrated claims against the live app |
 
 The shipped agent does not call an LLM. AI-generated code and documentation must be reviewed and understood by the candidate before the interactive evaluation. The test results do not imply perfect hidden-test accuracy, end-to-end voice write-back or measured RTO reduction.

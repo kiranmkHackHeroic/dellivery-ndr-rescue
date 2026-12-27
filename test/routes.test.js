@@ -64,7 +64,7 @@ function request(method, url, data = {}, authenticated = false) {
     requestStream.method = method;
     requestStream.url = url;
     requestStream.headers = authenticated
-      ? { authorization: 'Bearer test' }
+      ? { authorization: 'Bearer ' + (authenticated === true ? 'test' : authenticated) }
       : {};
 
     const response = {
@@ -315,4 +315,34 @@ test('voice pilot reserves only one call, confirms keypad outcome and rejects du
   const detail = await request('GET','/api/conversations/'+id,{},true);
   assert.equal(detail.body.conversation.status,'resolved');
   delete process.env.VOICE_ENABLED;
+});
+
+test('reviewer sessions isolate synthetic dashboards and deny real TMS and voice actions', async () => {
+  const reviews = await Promise.all([request('POST','/api/reviewer/session'),request('POST','/api/reviewer/session')]);
+  assert.equal(reviews[0].status,200);
+  const a = reviews[0].body.token, b = reviews[1].body.token;
+  const before = tmsWrites.length;
+  const demo = await request('POST','/api/demo/start',{awb:'DEMO-HI-001'},a);
+  assert.equal(demo.status,200);
+  const id = demo.body.conversation_id;
+  const list = await request('GET','/api/conversations',{},a);
+  assert.deepEqual(list.body.conversations.map(row=>row.id),[id]);
+  assert.equal(list.body.metrics.live.contacted,0);
+  assert.equal(list.body.metrics.demo.contacted,1);
+  assert.equal((await request('GET','/api/conversations/'+id,{},b)).status,403);
+  assert.equal((await request('GET','/api/conversations',{},b)).body.conversations.length,0);
+  assert.equal((await request('POST','/api/sandbox',{},a)).status,403);
+  assert.equal((await request('POST','/api/poll',{},a)).status,403);
+  assert.equal((await request('POST','/api/backup',{},a)).status,403);
+  assert.equal((await request('POST','/api/conversations/'+id+'/voice-test',{},a)).status,403);
+  assert.equal((await request('GET','/api/conversations/'+id+'/readback',{},a)).status,403);
+  assert.equal((await request('POST','/api/conversations/'+id+'/takeover',{enabled:true},a)).status,200);
+  assert.equal((await request('POST','/api/conversations/'+id+'/reply',{text:'Operator reviewing.'},a)).status,200);
+  assert.equal((await request('POST','/api/conversations/'+id+'/takeover',{enabled:false},a)).status,200);
+  await request('POST','/api/conversations/'+id+'/customer',{text:nextValidDate()+' morning'},a);
+  await request('POST','/api/conversations/'+id+'/customer',{text:'yes'},a);
+  const detail = await request('GET','/api/conversations/'+id,{},a);
+  assert.equal(detail.body.conversation.status,'resolved');
+  assert.ok(detail.body.events.some(event=>event.text.includes('SIMULATED TMS')));
+  assert.equal(tmsWrites.length,before);
 });

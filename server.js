@@ -78,6 +78,34 @@ const offlineEvaluation = process.env.TEST_NO_LISTEN === 'true' && process.env.T
 const tms = makeTmsClient(offlineEvaluation ? { spacingMs: 0 } : {});
 const tmsKeys = new Map();
 const conversationLocks = new Map();
+// Public reviewers receive temporary, isolated access to synthetic conversations only.
+const reviewerSessions = new Map();
+const REVIEWER_TTL_MS = 30 * 60_000;
+const MAX_REVIEWER_SESSIONS = 100;
+const MAX_REVIEWER_CONVERSATIONS = 6;
+
+function newReviewerSession() {
+  const clock = Date.now();
+  for (const [token, session] of reviewerSessions) {
+    if (session.expires > clock) continue;
+    reviewerSessions.delete(token);
+    for (const id of session.ids) {
+      database.prepare('DELETE FROM events WHERE conversation_id = ? AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND simulated = 1)').run(id, id);
+      database.prepare('DELETE FROM conversations WHERE id = ? AND simulated = 1').run(id);
+      tmsKeys.delete(id);
+    }
+  }
+  if (reviewerSessions.size >= MAX_REVIEWER_SESSIONS) return null;
+  const token = 'reviewer:' + randomUUID();
+  reviewerSessions.set(token, { expires: clock + REVIEWER_TTL_MS, ids: new Set(), started: 0 });
+  return token;
+}
+
+function getReviewerSession(request) {
+  const token = request.headers.authorization?.slice(7);
+  const session = request.headers.authorization?.startsWith('Bearer ') && reviewerSessions.get(token);
+  return session && session.expires > Date.now() ? session : null;
+}
 const now = () => new Date().toISOString();
 
 const DEMO_KEY = 'local-demo-only';
@@ -622,10 +650,11 @@ function recordResolution(id) {
   database.prepare('UPDATE conversations SET resolved_at = COALESCE(resolved_at, ?) WHERE id = ?').run(now(), id);
 }
 
-function getMetrics() {
-  const rows = database.prepare(`SELECT c.simulated, c.status, c.created, c.resolved_at,
+function getMetrics(allowedIds = null) {
+  const allRows = database.prepare(`SELECT c.id, c.simulated, c.status, c.created, c.resolved_at,
     (SELECT e.text FROM events e WHERE e.conversation_id = c.id AND e.kind = 'tms' AND e.text LIKE '%confirmed%' ORDER BY e.id DESC LIMIT 1) AS outcome
     FROM conversations c`).all();
+  const rows = allowedIds ? allRows.filter(row => allowedIds.has(row.id) && row.simulated) : allRows;
   const live = rows.filter(row => !row.simulated);
   const demo = rows.filter(row => row.simulated);
   const summarize = group => {
@@ -637,13 +666,13 @@ function getMetrics() {
       rescuePercent: group.length ? Math.round(100 * rescued.length / group.length) : 0,
       avgMinutes: timed.length ? Math.round(minutes / timed.length) : null,
       potentialSavingsMin: rescued.length * 150, potentialSavingsMax: rescued.length * 200,
-      costPerRescue: rescued.length && process.env.PILOT_COST_INR ? Number(process.env.PILOT_COST_INR) / rescued.length : null };
+      costPerRescue: !allowedIds && rescued.length && process.env.PILOT_COST_INR ? Number(process.env.PILOT_COST_INR) / rescued.length : null };
   };
   return { live: summarize(live), demo: summarize(demo) };
 }
 
-function getConversationList() {
-  return database
+function getConversationList(allowedIds = null) {
+  const rows = database
     .prepare(
       `SELECT c.id, c.awb, c.language, c.reason, c.status, c.created,
               c.updated, c.human, c.brand, c.simulated, c.resolved_at,
@@ -655,6 +684,7 @@ function getConversationList() {
        LIMIT 500`,
     )
     .all();
+  return allowedIds ? rows.filter(row => row.simulated && allowedIds.has(row.id)) : rows;
 }
 
 function getConversationDetail(conversationId) {
@@ -992,9 +1022,28 @@ export const server = http.createServer(async (request, response) => {
       return;
     }
 
-    if (!isOperatorAuthorized(request)) {
-      sendJson(response, 401, { error: 'Operations token required' });
+    if (request.method === 'POST' && route === '/api/reviewer/session') {
+      const token = newReviewerSession();
+      return token
+        ? sendJson(response, 200, { token, expires_in_seconds: REVIEWER_TTL_MS / 1000 })
+        : sendJson(response, 429, { error: 'Reviewer sessions are busy; retry later' });
+    }
+
+    const reviewer = isOperatorAuthorized(request) ? null : getReviewerSession(request);
+    if (!isOperatorAuthorized(request) && !reviewer) {
+      sendJson(response, 401, { error: 'Operations token or valid reviewer session required' });
       return;
+    }
+    if (reviewer) {
+      const allowedCollection = request.method === 'GET' && route === '/api/conversations';
+      const allowedStart = request.method === 'POST' && route === '/api/demo/start';
+      const scoped = route.match(/^\/api\/conversations\/([^/]+)(?:\/(takeover|reply|customer))?$/);
+      const allowedDetail = scoped && reviewer.ids.has(scoped[1]) &&
+        readConversation(scoped[1])?.simulated &&
+        ((!scoped[2] && request.method === 'GET') || (scoped[2] && request.method === 'POST'));
+      if (!allowedCollection && !allowedStart && !allowedDetail) {
+        return sendJson(response, 403, { error: 'Reviewer access is limited to your synthetic demo' });
+      }
     }
 
     if (request.method === 'POST' && route === '/api/backup') {
@@ -1023,6 +1072,14 @@ export const server = http.createServer(async (request, response) => {
       if (!demoShipments.some((shipment) => shipment.awb === awb)) {
         sendJson(response, 400, { error: 'Unknown demo shipment' });
         return;
+      }
+
+      if (reviewer) {
+        if (reviewer.started >= MAX_REVIEWER_CONVERSATIONS) return sendJson(response, 429, { error: 'Reviewer scenario limit reached' });
+        reviewer.started += 1;
+        const demo = await startConversation(awb, DEMO_KEY);
+        reviewer.ids.add(demo.conversation_id);
+        return sendJson(response, 200, demo);
       }
 
       const existing = database
@@ -1129,9 +1186,9 @@ export const server = http.createServer(async (request, response) => {
       route === '/api/conversations'
     ) {
       sendJson(response, 200, {
-        conversations: getConversationList(),
-        metrics: getMetrics(),
-        polling: { ...pollStatus, busy: pollRunning, automatic: Boolean(process.env.TMS_API_KEY) },
+        conversations: getConversationList(reviewer?.ids),
+        metrics: getMetrics(reviewer?.ids),
+        polling: reviewer ? null : { ...pollStatus, busy: pollRunning, automatic: Boolean(process.env.TMS_API_KEY) },
       });
       return;
     }

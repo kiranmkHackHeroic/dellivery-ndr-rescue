@@ -217,6 +217,7 @@
             aria-label="Operations token"
           />
           <button type="button" onclick="connect()">Connect</button>
+          <button type="button" onclick="enterReviewerMode()">Try reviewer demo</button>
 
           <input id="awb" placeholder="Shipment AWB" aria-label="Shipment AWB" />
           <input
@@ -344,6 +345,7 @@
 
     <script>
       let operationsToken = '';
+      let reviewerMode = false;
       let conversations = [];
       let selectedConversationId = null;
       let humanTakeoverEnabled = false;
@@ -374,7 +376,37 @@
         return result;
       }
 
+      function setReviewerMode(enabled) {
+        reviewerMode = enabled;
+        selectedConversationId = null;
+        conversations = [];
+        metrics = null;
+        element('timeline').replaceChildren();
+        element('chat-link').hidden = true;
+        element('title').textContent = 'Conversation & timeline';
+        element('details').textContent = 'Select a shipment.';
+        element('metrics-scope').value = enabled ? 'demo' : 'live';
+        element('metrics-scope').disabled = enabled;
+        for (const id of ['awb','key','backup-passphrase']) element(id).disabled = enabled;
+        for (const name of ['startConversation','createSandboxKey','copySandboxKey','findOpenNdrs','pollNow','downloadEncryptedBackup','retryPendingWrite','verifyTms','startVoiceTest']) {
+          document.querySelectorAll(`button[onclick="${name}()"]`).forEach(button => button.disabled = enabled);
+        }
+        if (enabled) element('poll-status').textContent = 'Reviewer demo: synthetic shipments only; no external writes or calls.';
+        renderConversationList();
+      }
+
+      async function enterReviewerMode() {
+        try {
+          const result = await apiRequest('/api/reviewer/session', { method: 'POST' });
+          operationsToken = result.token;
+          setReviewerMode(true);
+          element('connection').textContent = 'Reviewer mode · 30-minute synthetic session';
+          await startLocalDemo();
+        } catch (error) { showError(error); }
+      }
+
       async function connect() {
+        setReviewerMode(false);
         operationsToken = element('token').value;
 
         try {
