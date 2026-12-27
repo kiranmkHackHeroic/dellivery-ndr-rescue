@@ -4,6 +4,21 @@ A compact Node.js 22 prototype for helping customers recover a cash-on-delivery 
 
 The agent uses deterministic rules and reviewed message templates in English, Hindi, Hinglish, and Tamil. Customer text is not sent to a language model. This makes the demo explainable and keeps prompt-based PII exposure out of scope, but it also limits language understanding; unclear messages should go to an operator.
 
+## Start here — reviewer access
+
+| Resource | Link |
+|---|---|
+| Live application | [Open the hosted demo](https://dellivery-ndr-rescue-qxam.onrender.com/) |
+| Recorded project walkthrough | [Watch the video on Google Drive](https://drive.google.com/file/d/1y4wlIL9Eo-p1qJyHXDBY-3aM7klfy04A/view?usp=drive_link) |
+| Technical architecture | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Discovery and scope | [docs/discovery.md](docs/discovery.md) |
+| Requirement-to-evidence mapping | [docs/evaluation-map.md](docs/evaluation-map.md) |
+| Environment variables | [.env.example](.env.example) |
+
+Select **Try reviewer demo** on the live application to explore synthetic shipments without a private operations token. Free hosting may take a short time to wake. The recorded walkthrough is supplementary; the challenge's interactive AI code walkthrough and live evaluation remain separate.
+
+For local test login, real TMS evaluation hooks, configuration and limitations, see the sections below.
+
 ## Project map
 
 | File | Purpose |
@@ -79,7 +94,7 @@ node scripts/eval.mjs /path/to/sample_conversations.jsonl
 node --no-warnings scripts/eval-routes.mjs /path/to/sample_conversations.jsonl
 ```
 
-The route tests use a fake TMS and cover a lost write response, repeated idempotency key, STOP, sandbox retries, operator authentication, a fully simulated demo, and a fail-closed unknown pincode response. The offline evaluator scores intent and structured extraction only. It does not test the UI, TMS, serviceability, persistence, or delivery outcome. The pilot conversation pack is not included in this public repository; do not publish customer data. The local supplied pack achieved 244/244 on the classifier checks and 300/300 on the route replay. See `docs/eval-results.json` for breakdowns. The route replay uses a fake TMS and a fixed date, and safety/redirect checks verify reply presence and absence of writes, not linguistic quality. This is in-sample evidence, not a hidden-test or live-provider result.
+The route tests use a fake TMS and cover a lost write response, repeated idempotency key, STOP, sandbox retries, operator authentication, a fully simulated demo, and a fail-closed unknown pincode response. The offline evaluator scores intent and structured extraction only. It does not test the UI, TMS, serviceability, persistence, or delivery outcome. The pilot conversation pack is not included in this public repository; do not publish customer data. On 27 Dec 2026, all 24 local automated tests passed. The local supplied pack achieved 244/244 on the classifier checks and 300/300 on the route replay. See `docs/eval-results.json` for breakdowns. The route replay uses a fake TMS and a fixed date, and safety/redirect checks verify reply presence and absence of writes, not linguistic quality. This is in-sample evidence, not a hidden-test or live-provider result.
 
 ## Deployment limits
 
@@ -107,11 +122,9 @@ The no-reply worker places one call after a reminder for that shipment. To test 
 
 The app's SQLite path already supports a persistent volume at `/data/rescue.db`; a paid Render service with a disk mounted at `/data` can prevent local data loss on restart/deploy and avoids free-instance sleeping. Free hosting cannot guarantee either behavior. Until switching plans, use **Download encrypted backup** in the connected operator console before deploying or restarting. Choose a private 16+ character passphrase and keep the resulting encrypted file and passphrase separately. The backup uses SQLite's consistent snapshot API and AES-256-GCM. Restore locally to a *new* file with `BACKUP_PASSPHRASE` set and `node scripts/restore-backup.mjs FILE.ndrbak recovered.db`; set `DB_PATH` to that file on startup. The free host still cannot restore files automatically across restarts, and data since the last snapshot may be lost. TMS outcomes remain in the sandbox; never assume local SQLite and external TMS are identical.
 
-## Reviewer access and submission links
+## Reviewer login and environment setup
 
-- Live HTTPS app: https://dellivery-ndr-rescue-qxam.onrender.com/
-- Public source: https://github.com/kiranmkHackHeroic/dellivery-ndr-rescue
-- [Architecture diagram, data model and trade-offs](ARCHITECTURE.md)
+The live app, recorded walkthrough and architecture are linked in the reviewer access section at the top of this README.
 
 **Local test login (synthetic data only):** From a clean checkout with Node.js 22.13+, run `OPS_TOKEN=local-review-demo ENABLE_EVAL=true npm start`. Open http://localhost:3000, enter `local-review-demo` in the operations token field and click Connect. Start local demo, choose Hinglish unreachable, supply an eligible date (within three days, not Sunday), morning, then yes. The timeline must say SIMULATED TMS. This is an intentionally non-secret example for local use only; never use it on a public deployment. No external account or TMS key is required for the synthetic flow.
 
