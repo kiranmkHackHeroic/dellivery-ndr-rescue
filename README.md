@@ -106,3 +106,43 @@ The no-reply worker places one call after a reminder for that shipment. To test 
 ### Resilience on free hosting
 
 The app's SQLite path already supports a persistent volume at `/data/rescue.db`; a paid Render service with a disk mounted at `/data` can prevent local data loss on restart/deploy and avoids free-instance sleeping. Free hosting cannot guarantee either behavior. Until switching plans, use **Download encrypted backup** in the connected operator console before deploying or restarting. Choose a private 16+ character passphrase and keep the resulting encrypted file and passphrase separately. The backup uses SQLite's consistent snapshot API and AES-256-GCM. Restore locally to a *new* file with `BACKUP_PASSPHRASE` set and `node scripts/restore-backup.mjs FILE.ndrbak recovered.db`; set `DB_PATH` to that file on startup. The free host still cannot restore files automatically across restarts, and data since the last snapshot may be lost. TMS outcomes remain in the sandbox; never assume local SQLite and external TMS are identical.
+
+## Reviewer access and submission links
+
+- Live HTTPS app: https://dellivery-ndr-rescue-qxam.onrender.com/
+- Public source: https://github.com/kiranmkHackHeroic/dellivery-ndr-rescue
+- [Architecture diagram, data model and trade-offs](ARCHITECTURE.md)
+
+**Local test login (synthetic data only):** From a clean checkout with Node.js 22.13+, run `OPS_TOKEN=local-review-demo ENABLE_EVAL=true npm start`. Open http://localhost:3000, enter `local-review-demo` in the operations token field and click Connect. Start local demo, choose Hinglish unreachable, supply an eligible date (within three days, not Sunday), morning, then yes. The timeline must say SIMULATED TMS. This is an intentionally non-secret example for local use only; never use it on a public deployment. No external account or TMS key is required for the synthetic flow.
+
+**Hosted evaluation:** The public landing page may take time to wake on free Render. Both required evaluation endpoints are intended for automated testing without an operations login, using the evaluator's own authorized sandbox tenant API key and AWB. The live operations console requires a private deployment token; do not publish it in Git, the video, or public submission text. If manual authenticated console access is required, arrange a secure evaluator credential handoff. The public repo intentionally contains no production/test account passwords or provider credentials.
+
+**Environment template:** Copy `.env.example` for reference and configure the listed variables in the shell or Render environment. The app does not auto-load .env files; use environment exports or Node's explicit `--env-file` option. Keep the actual .env file untracked.
+
+## Feature status (submission)
+
+| Area | Status / evidence |
+|---|---|
+| M1 Discovery | Documented in docs/discovery.md |
+| M2 TMS | Pagination, throttling, retry/backoff and stable idempotency; local tests and prior sandbox writes |
+| M3 Conversation | Four language templates, validated outcomes, confirmation, in-app reminder and safe closure; deterministic, not open-ended LLM |
+| M4 Write-back | Real sandbox mutations acknowledged in prior testing; timeline, retry and independent read-back implemented |
+| M5 Ops | Search/filters, timeline, takeover, demo/live metrics; private token required |
+| M6 Safety | STOP, no false refund/discount promises, no customer LLM prompts; SQLite timeline requires disk protection |
+| G1 Evaluation | 300/300 defined offline route checks; cost/rescue estimate is a proxy |
+| G2 Brand config | Supported through BRAND_POLICIES_JSON |
+| Bonus | Hindi/Tamil script, live sandbox pincode validation; allowlisted Twilio call tested, full keypad-to-TMS live verification pending |
+| Deployment | Public Render free service; cold starts and ephemeral storage remain; encrypted manual backup/restore supported |
+
+## AI usage log
+
+AI tools were allowed by the challenge and assisted the development. This log reports assistance rather than claiming unaided authorship.
+
+| Activity | AI tool / use | Verification |
+|---|---|---|
+| Discovery and architecture | ChatGPT/Codex assisted in interpreting the brief, drafting documentation and mapping requirements | Compare against client brief and code; explain scope and trade-offs in the walkthrough |
+| Implementation | ChatGPT/Codex generated and revised Node.js, JavaScript, agent rules, TMS client, dashboard, voice and backup integration | Local automated tests, syntax and route inspection; prior sandbox testing |
+| Debugging and evaluation | ChatGPT/Codex assisted with sandbox HTTP 500 diagnostics, retry and idempotency tests, dataset replay, deployment troubleshooting and security review | 23 local tests passed on 27 Dec 2026; 300 defined offline route checks passed in earlier replay; live validation errors confirmed for both required API hooks |
+| Presentation | Skydive and ChatGPT assisted with screen-recording guidance and narration script | Review the final recording, identify any synthesized narration and verify demonstrated claims against the live app |
+
+The shipped agent does not call an LLM. AI-generated code and documentation must be reviewed and understood by the candidate before the interactive evaluation. The test results do not imply perfect hidden-test accuracy, end-to-end voice write-back or measured RTO reduction.
